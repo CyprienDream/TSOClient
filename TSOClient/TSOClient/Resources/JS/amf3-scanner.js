@@ -1236,6 +1236,17 @@
             window._tsoLastClassExemplars = ctx.exemplars;
             if (buildingItems.length > 0) {
                 window._tsoSend('BUILDINGS', { items: buildingItems });
+                // Seed the per-uid snapshot used by the incremental merge path
+                // below. Full zone-load replaces it (demolished buildings are
+                // gone from the new list, so the snapshot shouldn't retain
+                // them). Non-home zone-loads also seed so a return-home
+                // incremental doesn't resurrect friend-zone buildings.
+                var snap = {};
+                for (var sii = 0; sii < buildingItems.length; sii++) {
+                    var sit = buildingItems[sii];
+                    snap[sit.uid1 + ':' + sit.uid2] = sit;
+                }
+                window._tsoBuildingSnapshotByUid = snap;
                 // Strip trailing _NNN level suffix to group by base type, then log sorted summary.
                 var skinCounts = {};
                 for (var si2 = 0; si2 < buildingItems.length; si2++) {
@@ -1247,6 +1258,97 @@
                 }).join('\n  ');
                 window._tsoDiagLog(
                     '[AMF3:buildings] total=' + buildingItems.length + '\n  ' + skinSummary);
+            }
+        } else if (context === 'home' &&
+                   ctx.allBuildings.length > 0 &&
+                   window._tsoBuildingSnapshotByUid) {
+            // ── Incremental building merge ─────────────────────────────────
+            // Full zone-loads deliver `maps.length > 0` and are handled above.
+            // Mid-session dBuildingVO ticks (new mine built by a mason, buff
+            // expiry echoed by the server, etc.) arrive without a dZoneVO and
+            // used to be dropped — the auto-loop never saw them until the
+            // next reload. Merge them into the running snapshot so a rebuilt
+            // mine shows up in BUILDINGS right away and `runAutoBuffSweep`
+            // can buff it on the next pass. Collectibles are excluded; they
+            // have their own COLLECTIBLES pipeline. Home-only on purpose:
+            // friend-zone ticks shouldn't rewrite our home snapshot.
+            var snap = window._tsoBuildingSnapshotByUid;
+            var changed = false;
+            for (var bi = 0; bi < ctx.allBuildings.length; bi++) {
+                var b = ctx.allBuildings[bi];
+                var bGrid = detectPosition(b);
+                if (bGrid < 0) continue;
+                var bSkin = (typeof b.skin === 'string') ? b.skin
+                          : (typeof b.buildingName_string === 'string') ? b.buildingName_string
+                          : '';
+                if (bSkin.indexOf('Collectible') >= 0) continue;
+                var bUid = uidObj(b);
+                var bU1 = (bUid && typeof bUid.uniqueID1 === 'number') ? bUid.uniqueID1 : 0;
+                var bU2 = (bUid && typeof bUid.uniqueID2 === 'number') ? bUid.uniqueID2 : 0;
+                if (bU1 === 0 && bU2 === 0) continue;
+                var activeBuff = null;
+                var activeBuffApplianceMode = null;
+                var bBuffList = unwrapCollection(b.buffs);
+                for (var bbi = 0; bbi < bBuffList.length; bbi++) {
+                    var bf0 = bBuffList[bbi];
+                    if (!bf0) continue;
+                    if (typeof bf0.buffName_string === 'string' && bf0.buffName_string.length > 0) {
+                        activeBuff = bf0.buffName_string;
+                    } else if (typeof bf0.buffID === 'number') {
+                        activeBuff = 'buffID:' + bf0.buffID;
+                    } else {
+                        activeBuff = '<active>';
+                    }
+                    if (typeof bf0.applianceMode === 'number') {
+                        activeBuffApplianceMode = bf0.applianceMode;
+                    }
+                    break;
+                }
+                var bPaused = (typeof b.isProductionActive === 'boolean')
+                    ? !b.isProductionActive
+                    : false;
+                var next = {
+                    gridIndex:  bGrid,
+                    skin:       bSkin,
+                    uid1:       bU1,
+                    uid2:       bU2,
+                    activeBuff: activeBuff,
+                    activeBuffApplianceMode: activeBuffApplianceMode,
+                    paused:     bPaused,
+                };
+                var bUidKey = bU1 + ':' + bU2;
+                var prev = snap[bUidKey];
+                var same = prev
+                        && prev.gridIndex === next.gridIndex
+                        && prev.skin === next.skin
+                        && prev.activeBuff === next.activeBuff
+                        && prev.activeBuffApplianceMode === next.activeBuffApplianceMode
+                        && prev.paused === next.paused;
+                if (same) continue;
+                // Rebuilt building: a different uid now occupies the same
+                // grid as a prior entry. Evict the stale entry so the panel
+                // doesn't show two buildings at one grid.
+                if (!prev) {
+                    var snapKeys = Object.keys(snap);
+                    for (var ski = 0; ski < snapKeys.length; ski++) {
+                        if (snap[snapKeys[ski]].gridIndex === bGrid) {
+                            delete snap[snapKeys[ski]];
+                        }
+                    }
+                }
+                snap[bUidKey] = next;
+                changed = true;
+            }
+            if (changed) {
+                var mergedItems = [];
+                var mergedKeys = Object.keys(snap);
+                for (var mki = 0; mki < mergedKeys.length; mki++) {
+                    mergedItems.push(snap[mergedKeys[mki]]);
+                }
+                window._tsoSend('BUILDINGS', { items: mergedItems });
+                webkit.messageHandlers.logger.postMessage(
+                    '[AMF3:buildings:merge] incremental delta → full re-emit ' +
+                    '(total=' + mergedItems.length + ')');
             }
         }
 

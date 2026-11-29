@@ -22,8 +22,8 @@
     // hammer the Swift logger bridge during long sessions. Each call is a
     // bridge IPC + main-thread hop + os_log write; over hours of play that
     // dominates CPU when verbose logs are on. Toggle from Safari Web Inspector:
-    //   window._tsoDiag = true
-    window._tsoDiag = false;
+    //   window._tsoDiag = false
+    window._tsoDiag = true;
     window._tsoDiagLog = function(msg) {
         if (!window._tsoDiag) return;
         try { webkit.messageHandlers.logger.postMessage(msg); } catch(_) {}

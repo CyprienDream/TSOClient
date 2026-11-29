@@ -701,6 +701,68 @@ struct BuffDispatchCoordinatorTests {
         #expect(dispatcher.sent.isEmpty)
     }
 
+    @Test func runAutoBuffSweepIsNoOpOnFriendZone() async {
+        // Visiting a friend with the auto-loop on must NOT burn our buff
+        // stacks on their buildings — the sweep is strictly home-only.
+        let buffs = makeBuffsStore(buffName: "ProductivityBuffLvl3")
+        let buildings = BuildingsStore()
+        buildings.apply(InboundMessage.BuildingsPayload(items: [
+            .init(gridIndex: 10, skin: "WoodCutter_01", uid1: 10, uid2: 0, activeBuff: nil),
+        ]))
+        let dispatcher = CapturingDispatcher()
+        let coord = BuffDispatchCoordinator(
+            buffsStore: buffs, buildingsStore: buildings,
+            dispatcher: dispatcher, classifier: .empty,
+            bulk: BulkDispatcher(interCallDelayNs: 0),
+            logger: MockLogger(), defaults: MockKeyValueStore())
+        coord.autoBuffLoopEnabled = true
+        await coord.lastAutoBuffSweep?.value
+        let baseline = dispatcher.sent.count
+
+        coord.setZoneContext("friend")
+        let task = coord.runAutoBuffSweep()
+
+        #expect(task == nil)
+        #expect(dispatcher.sent.count == baseline)
+    }
+
+    @Test func leavingHomeCancelsPendingReBuffs() async {
+        // Timers armed at home must be cancelled on transition off-home so
+        // a wake doesn't fire mid-visit against a friend's building.
+        let buffs = makeBuffsStore(buffName: "ProductivityBuffLvl3")
+        let buildings = BuildingsStore()
+        buildings.apply(InboundMessage.BuildingsPayload(items: [
+            .init(gridIndex: 10, skin: "WoodCutter_01", uid1: 10, uid2: 0, activeBuff: nil),
+        ]))
+        let categories = BuildingCategoryRegistry(categories: [
+            BuildingCategory(displayName: "Lumber", skinBases: ["WoodCutter"], group: "Wood"),
+        ])
+        let kv = MockKeyValueStore()
+        let learner = BuffDurationLearner(defaults: kv, logger: MockLogger())
+        learner.recordDispatch(uidKey: "99:0", buffName: "ProductivityBuffLvl3",
+                               at: Date(timeIntervalSince1970: 0))
+        learner.observe(buildings: [
+            BuildingsStore.BuildingItem(gridIndex: 99, skin: "WoodCutter_01", skinBase: "WoodCutter",
+                                        uid1: 99, uid2: 0, activeBuff: nil,
+                                        activeBuffApplianceMode: nil, paused: false)
+        ], now: Date(timeIntervalSince1970: 200))
+
+        let coord = BuffDispatchCoordinator(
+            buffsStore: buffs, buildingsStore: buildings,
+            dispatcher: CapturingDispatcher(), classifier: .empty,
+            categoryRegistry: categories,
+            bulk: BulkDispatcher(interCallDelayNs: 0),
+            logger: MockLogger(), defaults: kv, learner: learner)
+        coord.autoReBuffBuffer = 3600
+        coord.selectedBuff["Lumber"] = "ProductivityBuffLvl3"
+        coord.autoBuffLoopEnabled = true
+        await coord.lastAutoBuffSweep?.value
+        #expect(coord.pendingReBuffTasks.count == 1)
+
+        coord.setZoneContext("friend")
+        #expect(coord.pendingReBuffTasks.isEmpty)
+    }
+
     @Test func selectedBuffPersistsAcrossRelaunch() {
         // A second coordinator built against the same KeyValueStore must
         // hydrate `selectedBuff` from the first one's writes, so the user's

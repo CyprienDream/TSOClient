@@ -81,12 +81,15 @@ function specVO({ uid1 = 1, uid2 = 2, name = 'Hans' }) {
 
 // Stand-in dBuildingVO carrying a buildingGrid — only used to defeat the
 // "no game-world data" early-skip on incremental updates that have no dZoneVO.
-function buildingVO({ grid = 100, buffs = null } = {}) {
+function buildingVO({ grid = 100, buffs = null, uid1 = 0, uid2 = 0, skin = 'Warehouse' } = {}) {
     const out = {
         __class: FQN('dBuildingVO'),
         buildingGrid: grid,
-        skin: 'Warehouse',
+        skin,
     };
+    if (uid1 || uid2) {
+        out.uniqueID = { __class: FQN('dUniqueID'), uniqueID1: uid1, uniqueID2: uid2 };
+    }
     if (buffs) {
         out.buffs = {
             __class: 'flex.messaging.io.ArrayCollection',
@@ -329,6 +332,69 @@ describe('amf3-scanner home-zone gate', () => {
         const item = b[0].payload.items[0];
         expect(item.activeBuff).toBe('ProductivityBuffLvl3');
         expect(item.activeBuffApplianceMode).toBe(2);
+    });
+
+    it('re-emits BUILDINGS when an incremental payload introduces a new building (home)', () => {
+        // Mine rebuilds arrive mid-session as a dBuildingVO without any
+        // dZoneVO. Before the merge path we dropped them on the floor; now
+        // we upsert into the running snapshot and re-emit the full list so
+        // runAutoBuffSweep can buff the newly built mine.
+        const s = buildScannerSandbox();
+        // Full home zone-load seeds the snapshot with two buildings.
+        s.analyze(envelope(
+            zoneVO({ owner: 1, visitor: 1 }),
+            buildingVO({ grid: 100, uid1: 10, uid2: 0 }),
+            buildingVO({ grid: 200, uid1: 20, uid2: 0 })
+        ));
+        const initial = buildingsEmits(s);
+        expect(initial).toHaveLength(1);
+        expect(initial[0].payload.items).toHaveLength(2);
+        // Incremental tick: a new mine appears at grid 300 (no dZoneVO).
+        s.analyze(envelope(buildingVO({ grid: 300, uid1: 30, uid2: 0 })));
+        const after = buildingsEmits(s);
+        expect(after).toHaveLength(2);
+        const grids = after[1].payload.items.map((it) => it.gridIndex).sort((a, b) => a - b);
+        expect(grids).toEqual([100, 200, 300]);
+    });
+
+    it('evicts a stale uid at the same grid on rebuild (mine depletion → rebuild)', () => {
+        const s = buildScannerSandbox();
+        s.analyze(envelope(
+            zoneVO({ owner: 1, visitor: 1 }),
+            buildingVO({ grid: 100, uid1: 10, uid2: 0 })
+        ));
+        // Rebuild at the same grid with a new uid.
+        s.analyze(envelope(buildingVO({ grid: 100, uid1: 99, uid2: 0 })));
+        const after = buildingsEmits(s);
+        expect(after).toHaveLength(2);
+        const items = after[1].payload.items;
+        expect(items).toHaveLength(1);
+        expect(items[0].uid1).toBe(99);
+    });
+
+    it('does not re-emit BUILDINGS when the incremental payload is a duplicate heartbeat', () => {
+        const s = buildScannerSandbox();
+        s.analyze(envelope(
+            zoneVO({ owner: 1, visitor: 1 }),
+            buildingVO({ grid: 100, uid1: 10, uid2: 0 })
+        ));
+        // Same building arrives in a tick with no zone VO — identical content.
+        s.analyze(envelope(buildingVO({ grid: 100, uid1: 10, uid2: 0 })));
+        expect(buildingsEmits(s)).toHaveLength(1);
+    });
+
+    it('ignores incremental dBuildingVO on a friend zone — home snapshot stays intact', () => {
+        const s = buildScannerSandbox();
+        s.analyze(envelope(
+            zoneVO({ owner: 1, visitor: 1 }),
+            buildingVO({ grid: 100, uid1: 10, uid2: 0 })
+        ));
+        // Flip to friend context, then feed an incremental tick while off-home.
+        s.analyze(envelope(zoneVO({ owner: 2, visitor: 1 })));
+        const beforeIncremental = buildingsEmits(s).length;
+        s.analyze(envelope(buildingVO({ grid: 500, uid1: 77, uid2: 0 })));
+        // No new merge emit should fire off-home.
+        expect(buildingsEmits(s)).toHaveLength(beforeIncremental);
     });
 
     it('leaves activeBuffApplianceMode null when the appliance has no mode field', () => {
