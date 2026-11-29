@@ -47,6 +47,10 @@ final class BuffDispatchCoordinator {
             } else {
                 friendSelectedBuff = [:]
                 selectedBuff = friendSelectedBuff
+                // Auto-loop only ever runs on home — kill any armed wake
+                // timers so they don't fire on the friend's buildings
+                // mid-visit.
+                cancelAllPendingReBuffs()
             }
         }
     }
@@ -153,6 +157,11 @@ final class BuffDispatchCoordinator {
     func runAutoBuffSweep() -> Task<Void, Never>? {
         learner.observe(buildings: buildingsStore.items)
         guard autoBuffLoopEnabled else { return nil }
+        // Never auto-apply on a friend's island (or in an adventure): we
+        // don't want to burn our stacks on someone else's buildings. Fish
+        // Platter is seeded as the default via `applyDefaults` so the user
+        // can still dispatch manually if they want.
+        guard zoneContext == "home" else { return nil }
         return buffAllGroups(snapshot: groups)
     }
 
@@ -197,6 +206,11 @@ final class BuffDispatchCoordinator {
     func fireReBuff(uid: String) {
         pendingReBuffTasks.removeValue(forKey: uid)
         guard autoBuffLoopEnabled else { return }
+        // Skip the re-fire if we're not on home — same reasoning as
+        // `runAutoBuffSweep`'s guard. `setZoneContext` already cancels
+        // armed tasks on transition, so this is a defensive check for a
+        // wake firing in the same tick as the context flip.
+        guard zoneContext == "home" else { return }
         guard let building = buildingsStore.items.first(where: { $0.id == uid }) else { return }
         guard building.activeBuff == nil, !building.paused else { return }
         guard let category = category(for: building) else { return }
