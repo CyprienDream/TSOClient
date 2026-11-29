@@ -1002,6 +1002,40 @@ struct BuffDispatchCoordinatorTests {
         #expect(Set(grids) == Set([10, 20]))
     }
 
+    @Test func buffAllGroupsIncludesPausedOnFriendZone() async {
+        // On friend/adventure context, the master "Buff all" (every row)
+        // button seeds asleep rows just like the per-row "Buff all" does.
+        // Buffed rows are still skipped.
+        let buffs = makeBuffsStore(buffName: "ProductivityBuffLvl1")
+        let buildings = BuildingsStore()
+        buildings.apply(InboundMessage.BuildingsPayload(items: [
+            .init(gridIndex: 10, skin: "WoodCutter_01", uid1: 10, uid2: 0, activeBuff: nil,                       paused: false),
+            .init(gridIndex: 11, skin: "WoodCutter_01", uid1: 11, uid2: 0, activeBuff: nil,                       paused: true),
+            .init(gridIndex: 12, skin: "WoodCutter_01", uid1: 12, uid2: 0, activeBuff: "ProductivityBuffLvl3",    paused: true),
+        ]))
+        let categories = BuildingCategoryRegistry(categories: [
+            BuildingCategory(displayName: "Lumber", skinBases: ["WoodCutter"], group: "Wood"),
+        ])
+        let dispatcher = CapturingDispatcher()
+        let coord = BuffDispatchCoordinator(
+            buffsStore: buffs,
+            buildingsStore: buildings,
+            dispatcher: dispatcher,
+            classifier: .empty,
+            categoryRegistry: categories,
+            bulk: BulkDispatcher(interCallDelayNs: 0),
+            logger: MockLogger(), defaults: MockKeyValueStore())
+        coord.setZoneContext("friend")
+        let snapshot = coord.groups
+        coord.selectedBuff["Lumber"] = "ProductivityBuffLvl1"
+
+        let task = coord.buffAllGroups(snapshot: snapshot)
+        await task?.value
+
+        let grids = dispatcher.sent.compactMap { ($0 as? DispatchBuffCommand)?.targetGrid }
+        #expect(Set(grids) == Set([10, 11]))
+    }
+
     @Test func buffAllGroupsSkipsPausedAcrossCategories() async {
         // Lumber: one unpaused + one paused. Stone: one paused + one unpaused.
         // Master dispatch must touch the two unpaused grids only.

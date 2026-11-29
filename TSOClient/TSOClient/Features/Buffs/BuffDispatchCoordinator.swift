@@ -500,13 +500,14 @@ final class BuffDispatchCoordinator {
             let buff: BuffsStore.BuffItem
             let buffName: String
         }
+        let includePaused = zoneContext != "home"
         var steps: [Step] = []
         for group in snapshot {
             // Unmapped categories are excluded from the auto-loop sweep.
             if group.category.group == BuildingGroup.unmapped.rawValue { continue }
             let name = selectedBuff[group.category.id] ?? ""
             guard !name.isEmpty, let buff = buffsStore.item(for: name) else { continue }
-            for b in group.buildings where b.activeBuff == nil && !b.paused {
+            for b in group.buildings where b.activeBuff == nil && (includePaused || !b.paused) {
                 steps.append(Step(building: b, buff: buff, buffName: name))
             }
         }

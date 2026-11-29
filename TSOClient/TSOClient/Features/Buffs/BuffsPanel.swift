@@ -31,6 +31,7 @@ struct BuffsPanel: View {
                     .padding()
             } else {
                 autoLoopToggle
+                buffAllGroupsButton
                 zoneBuffsRow
                 searchField
                 Divider()
@@ -110,6 +111,26 @@ struct BuffsPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    // Master dispatch: one tap applies every row's current selection to its
+    // category in one pass. Shares the auto-loop sweep's codepath so the
+    // "skip buffed / skip paused (home)" filter is identical. Disabled when
+    // no row has a selection yet — avoids a noisy no-op.
+    private var buffAllGroupsButton: some View {
+        let hasAnySelection = coordinator.selectedBuff.values.contains { !$0.isEmpty }
+        return HStack {
+            Button("Buff all (every row)") {
+                coordinator.buffAllGroups(snapshot: coordinator.groups)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(!hasAnySelection)
+            .help("Dispatch each row's selected buff to its buildings in one pass")
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
     }
 
     private var searchField: some View {
