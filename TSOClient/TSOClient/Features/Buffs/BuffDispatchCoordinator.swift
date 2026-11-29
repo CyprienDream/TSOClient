@@ -433,9 +433,17 @@ final class BuffDispatchCoordinator {
     @discardableResult
     func buffAll(group: [BuildingsStore.BuildingItem], buffName: String) -> Task<Void, Never>? {
         guard let buff = buffsStore.item(for: buffName) else { return nil }
-        let candidates = group.filter { $0.activeBuff == nil && !$0.paused }
+        // On a friend's island we also buff paused ("asleep") buildings:
+        // the owner can't unpause them from here, and a buff that sits on
+        // a paused building activates production as soon as they resume.
+        // At home we skip paused — buffing one would still decrement the
+        // stack but produce no output until the player unpaused it.
+        let includePaused = zoneContext != "home"
+        let candidates = group.filter {
+            $0.activeBuff == nil && (includePaused || !$0.paused)
+        }
         guard !candidates.isEmpty else {
-            logger.log("[BuffAll] all \(group.count) buildings already buffed or paused; skipping")
+            logger.log("[BuffAll] all \(group.count) buildings already buffed\(includePaused ? "" : " or paused"); skipping")
             return nil
         }
         let total = candidates.count

@@ -971,6 +971,37 @@ struct BuffDispatchCoordinatorTests {
         #expect(Set(grids) == Set([10, 30]))
     }
 
+    @Test func buffAllIncludesPausedBuildingsOnFriendZone() async {
+        // On a friend's island the owner can't unpause their buildings while
+        // we're visiting, and a buff applied to a paused building activates
+        // on resume. "Buff all" should therefore include the paused rows —
+        // we're seeding, not production-maxing.
+        let buffs = makeBuffsStore(buffName: "ProductivityBuffLvl1")
+        let buildings = BuildingsStore()
+        buildings.apply(InboundMessage.BuildingsPayload(items: [
+            .init(gridIndex: 10, skin: "WoodCutter_01", uid1: 10, uid2: 0, activeBuff: nil, paused: false),
+            .init(gridIndex: 20, skin: "WoodCutter_01", uid1: 20, uid2: 0, activeBuff: nil, paused: true),
+            .init(gridIndex: 30, skin: "WoodCutter_01", uid1: 30, uid2: 0, activeBuff: "ProductivityBuffLvl3", paused: true),
+        ]))
+        let dispatcher = CapturingDispatcher()
+        let coord = BuffDispatchCoordinator(
+            buffsStore: buffs,
+            buildingsStore: buildings,
+            dispatcher: dispatcher,
+            classifier: .empty,
+            bulk: BulkDispatcher(interCallDelayNs: 0),
+            logger: MockLogger(), defaults: MockKeyValueStore())
+        coord.setZoneContext("friend")
+
+        let task = coord.buffAll(group: buildings.items, buffName: "ProductivityBuffLvl1")
+        await task?.value
+
+        let grids = dispatcher.sent.compactMap { ($0 as? DispatchBuffCommand)?.targetGrid }
+        // 10 (unbuffed, unpaused) + 20 (unbuffed, paused) — 30 stays skipped
+        // because it already carries an active buff.
+        #expect(Set(grids) == Set([10, 20]))
+    }
+
     @Test func buffAllGroupsSkipsPausedAcrossCategories() async {
         // Lumber: one unpaused + one paused. Stone: one paused + one unpaused.
         // Master dispatch must touch the two unpaused grids only.

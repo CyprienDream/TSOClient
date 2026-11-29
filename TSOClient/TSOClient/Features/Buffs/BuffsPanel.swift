@@ -54,6 +54,7 @@ struct BuffsPanel: View {
                                         buildingsCount: group.buildings.count,
                                         buffedCount: group.buildings.reduce(0) { $0 + ($1.activeBuff != nil ? 1 : 0) },
                                         pausedCount: group.buildings.reduce(0) { $0 + ($1.paused ? 1 : 0) },
+                                        pausedBuffable: coordinator.zoneContext != "home",
                                         availableBuffs: scoped,
                                         buffsVersion: buffsVersion,
                                         selectedBuff: sel,
@@ -232,6 +233,10 @@ private struct BuildingGroupRow: View, Equatable {
     let buildingsCount: Int
     let buffedCount: Int
     let pausedCount: Int
+    // True on friend/adventure visits where "Buff all" does include paused
+    // buildings. Just drives the badge tooltip — the actual filter is in
+    // `BuffDispatchCoordinator.buffAll`.
+    let pausedBuffable: Bool
     let availableBuffs: [BuffsStore.BuffItem]
     let buffsVersion: Int
     let selectedBuff: String
@@ -243,6 +248,7 @@ private struct BuildingGroupRow: View, Equatable {
         lhs.buildingsCount      == rhs.buildingsCount &&
         lhs.buffedCount         == rhs.buffedCount &&
         lhs.pausedCount         == rhs.pausedCount &&
+        lhs.pausedBuffable      == rhs.pausedBuffable &&
         lhs.buffsVersion        == rhs.buffsVersion &&
         lhs.selectedBuff        == rhs.selectedBuff
     }
@@ -268,7 +274,9 @@ private struct BuildingGroupRow: View, Equatable {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Color.orange, in: Capsule())
-                        .help("Buildings with production paused — skipped by buff dispatch")
+                        .help(pausedBuffable
+                              ? "Buildings with production paused — on friend visits these are still buffed (seeds the buff; activates on resume)"
+                              : "Buildings with production paused — skipped by buff dispatch")
                 }
                 if buffedCount > 0 {
                     Text("\(buffedCount) buffed")
